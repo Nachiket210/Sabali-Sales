@@ -3,6 +3,7 @@ import { Calendar, CheckCircle2, FileSpreadsheet, Moon, ShieldCheck, Sun } from 
 
 interface SignInScreenProps {
   onSignIn: () => Promise<void>;
+  onSignInRedirect: () => Promise<void>;
   isSigningIn: boolean;
   notice: string | null;
   theme: 'light' | 'dark';
@@ -13,6 +14,7 @@ const HERO_IMAGE = '/src/assets/images/sabali_stage_hero_1798617081285.jpg';
 
 export function SignInScreen({
   onSignIn,
+  onSignInRedirect,
   isSigningIn,
   notice,
   theme,
@@ -185,6 +187,14 @@ export function SignInScreen({
                 />
               </svg>
               <span>{isSigningIn ? 'Signing in...' : 'Sign in with Google'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onSignInRedirect}
+              disabled={isSigningIn}
+              className="mt-3 w-full text-center text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-amber-700 dark:hover:text-amber-400 transition-colors disabled:opacity-50"
+            >
+              Pop-up blocked? Sign in with full-page redirect instead
             </button>
           </div>
 

@@ -10,21 +10,34 @@ import type {
 } from '../src/types/sabali.ts';
 import type { SabaliStoreData } from './store.ts';
 
-const ai = new GoogleGenAI({
-  apiKey: process.env['GEMINI_API_KEY'],
-  httpOptions: {
-    headers: { 'User-Agent': 'aistudio-build' },
-  },
-});
+let _ai: GoogleGenAI | null = null;
+let _audioAi: GoogleGenAI | null = null;
+
+function getAi(): GoogleGenAI {
+  if (!_ai) {
+    _ai = new GoogleGenAI({
+      apiKey: process.env['GEMINI_API_KEY'],
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+      },
+    });
+  }
+  return _ai;
+}
 
 // Dedicated v1beta client for gemini-3.5-transcribe
-const audioAi = new GoogleGenAI({
-  apiKey: process.env['GEMINI_API_KEY'],
-  apiVersion: 'v1beta',
-  httpOptions: {
-    headers: { 'User-Agent': 'aistudio-build' },
-  },
-});
+function getAudioAi(): GoogleGenAI {
+  if (!_audioAi) {
+    _audioAi = new GoogleGenAI({
+      apiKey: process.env['GEMINI_API_KEY'],
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+      },
+    });
+  }
+  return _audioAi;
+}
 
 export interface GeminiSalesAnalysis {
   replyText: string;
@@ -62,7 +75,7 @@ export async function transcribeAudioNote(
   if (!isGeminiConfigured()) {
     throw new Error('GEMINI_API_KEY is not configured in server secrets.');
   }
-  const interaction = await audioAi.interactions.create({
+  const interaction = await getAudioAi().interactions.create({
     model: 'gemini-3.5-transcribe',
     input: [
       {
@@ -265,7 +278,7 @@ export async function generateSalesResponse(params: {
     .filter(Boolean)
     .join('\n\n');
 
-  const interaction = await ai.interactions.create({
+  const interaction = await getAi().interactions.create({
     model: 'gemini-helium',
     input: userPrompt,
     system_instruction: systemInstruction,

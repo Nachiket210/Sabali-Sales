@@ -2,8 +2,10 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
   getAuth,
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -29,6 +31,22 @@ let cachedGoogleAccessToken: string | null = null;
 
 export function getGoogleAccessToken(): string | null {
   return cachedGoogleAccessToken;
+}
+
+export async function completeRedirectSignIn(): Promise<{
+  user: User;
+  googleAccessToken: string | null;
+} | null> {
+  const result = await getRedirectResult(auth);
+  if (!result) return null;
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (credential?.accessToken) {
+    cachedGoogleAccessToken = credential.accessToken;
+  }
+  return {
+    user: result.user,
+    googleAccessToken: cachedGoogleAccessToken,
+  };
 }
 
 export function initAuth(
@@ -62,6 +80,10 @@ export async function googleSignIn(): Promise<{
   } finally {
     isSigningIn = false;
   }
+}
+
+export async function googleSignInRedirect(): Promise<void> {
+  await signInWithRedirect(auth, provider);
 }
 
 export async function logout(): Promise<void> {

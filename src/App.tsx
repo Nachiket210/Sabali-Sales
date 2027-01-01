@@ -34,7 +34,15 @@ import { SheetsTeamSection } from './components/SheetsTeamSection';
 import { SignInScreen } from './components/SignInScreen';
 import { SimulatorSection } from './components/SimulatorSection';
 import { WhatsAppSection } from './components/WhatsAppSection';
-import { apiFetch, getGoogleAccessToken, googleSignIn, initAuth, logout } from './lib/firebase';
+import {
+  apiFetch,
+  completeRedirectSignIn,
+  getGoogleAccessToken,
+  googleSignIn,
+  googleSignInRedirect,
+  initAuth,
+  logout,
+} from './lib/firebase';
 import type { BootstrapResponse, DashboardSection, Lead } from './types/sabali';
 
 interface NavGroup {
@@ -138,6 +146,21 @@ export default function App() {
   };
 
   useEffect(() => {
+    let active = true;
+    void completeRedirectSignIn()
+      .then((res) => {
+        if (!active || !res) return;
+        setUser(res.user);
+        setHasGoogleToken(Boolean(res.googleAccessToken));
+        setIsCheckingAuth(false);
+        void fetchBootstrap();
+      })
+      .catch((err) => {
+        if (!active) return;
+        console.error('Redirect sign in failed:', err);
+        setAuthNotice(formatAuthError(err));
+      });
+
     const unsub = initAuth(
       (signedInUser, hasToken) => {
         setUser(signedInUser);
@@ -152,8 +175,37 @@ export default function App() {
         setIsCheckingAuth(false);
       },
     );
-    return unsub;
+    return () => {
+      active = false;
+      unsub();
+    };
   }, []);
+
+  const formatAuthError = (err: unknown): string => {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code ?? '')
+        : '';
+    if (code === 'auth/unauthorized-domain') {
+      const host = window.location.hostname;
+      return `Domain "${host}" is not authorized in Firebase Auth. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`;
+    }
+    if (code === 'auth/popup-blocked') {
+      return 'Your browser blocked the Google sign-in pop-up. Allow pop-ups for this site and try again.';
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return 'Sign-in pop-up was closed before finishing. Please try again.';
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return 'Google sign-in is not enabled yet. Enable Google under Firebase Console → Authentication → Sign-in method.';
+    }
+    if (code === 'auth/api-key-not-valid.-please-pass-a-valid-api-key.' || code === 'auth/invalid-api-key') {
+      return 'Firebase API key restriction blocked this domain. Check your API key referrer rules in Google Cloud Console.';
+    }
+    return code
+      ? `Sign-in failed (${code}). Check Firebase authorized domains and pop-up settings.`
+      : 'Sign-in was cancelled or blocked. Please allow pop-ups and try again.';
+  };
 
   const handleSignIn = async () => {
     setIsSigningIn(true);
@@ -165,8 +217,20 @@ export default function App() {
       await fetchBootstrap();
     } catch (err) {
       console.error('Sign in failed:', err);
-      setAuthNotice('Sign-in was cancelled or blocked. Please allow pop-ups and try again.');
+      setAuthNotice(formatAuthError(err));
     } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleSignInRedirect = async () => {
+    setIsSigningIn(true);
+    setAuthNotice(null);
+    try {
+      await googleSignInRedirect();
+    } catch (err) {
+      console.error('Redirect sign in failed:', err);
+      setAuthNotice(formatAuthError(err));
       setIsSigningIn(false);
     }
   };
@@ -176,8 +240,8 @@ export default function App() {
       const result = await googleSignIn();
       setHasGoogleToken(Boolean(result.googleAccessToken));
       notify('Google Sheets & Calendar access refreshed for this session.', 'success');
-    } catch {
-      notify('Google reconnection was cancelled.', 'error');
+    } catch (err) {
+      notify(formatAuthError(err), 'error');
     }
   };
 
@@ -235,6 +299,7 @@ export default function App() {
     return (
       <SignInScreen
         onSignIn={handleSignIn}
+        onSignInRedirect={handleSignInRedirect}
         isSigningIn={isSigningIn}
         notice={authNotice}
         theme={theme}

@@ -53,7 +53,9 @@ export interface SabaliStoreData {
   logs: WebhookLog[];
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = process.env['VERCEL']
+  ? path.join('/tmp', 'sabali-data')
+  : path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'sabali-store.json');
 
 export function genId(prefix: string): string {
