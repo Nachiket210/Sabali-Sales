@@ -115,8 +115,13 @@ export async function apiFetch<T = unknown>(
   const res = await fetch(input, { ...init, headers });
   const contentType = res.headers.get('content-type') ?? '';
   if (!contentType.includes('application/json')) {
-    if (!res.ok) throw new Error(`Request failed (${res.status})`);
-    return (await res.text()) as unknown as T;
+    const text = await res.text();
+    if (!res.ok) {
+      const compact = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+      const hint = compact && compact.length <= 160 ? `: ${compact}` : '';
+      throw new Error(`Request failed (${res.status})${hint}`);
+    }
+    return text as unknown as T;
   }
 
   const json = (await res.json()) as { error?: string } & T;
