@@ -1,0 +1,178 @@
+{
+  "businessProfile": {
+    "bandName": "Sabali",
+    "about": "Sabali is a high-energy fusion and hip-hop live music band based in Pune, India, blending contemporary hip-hop, Bollywood fusion, indie rock, and live percussion for unforgettable concerts, weddings, sangeets, and corporate shows.",
+    "baseCity": "Pune, India",
+    "yearsOfExperience": "10+ years",
+    "performancesCompleted": "2,000+ live performances",
+    "establishedYear": "2015–2016",
+    "recognition": "Times of India Best Band 2019",
+    "genres": [
+      "Fusion",
+      "Hip-Hop",
+      "Bollywood Live",
+      "Indie Rock",
+      "Commercial"
+    ],
+    "eventTypes": [
+      "Wedding Sangeet",
+      "Corporate Gala",
+      "College Festival",
+      "Concert / Live Gig",
+      "Private Party",
+      "Cocktail Night"
+    ],
+    "bandSizes": [
+      "6-piece",
+      "7-piece"
+    ],
+    "contactPhone": "",
+    "contactEmail": "",
+    "website": "",
+    "instagram": "",
+    "youtube": "",
+    "otherLinks": "",
+    "updatedAt": "2026-12-30T08:28:16.568Z"
+  },
+  "packages": [
+    {
+      "id": "pkg_6pc_starter",
+      "name": "Sabali 6-Piece Live Set",
+      "configuration": "6-piece",
+      "price": null,
+      "currency": "INR",
+      "durationMinutes": 120,
+      "artistCount": 6,
+      "inclusions": "Full 6-piece live fusion & hip-hop band performance, custom setlist discussion, soundcheck coordination",
+      "exclusions": "Sound/lighting production, stage setup, outstation travel, accommodation & hospitality (unless confirmed)",
+      "technicalRequirements": "Standard live band PA system, monitor wedges, vocal mics, drum kit & DI boxes (full tech rider shared post inquiry)",
+      "additionalCharges": "Extra set duration, outstation travel & lodging billed separately",
+      "available": true,
+      "approved": false,
+      "updatedAt": "2026-12-30T08:28:16.568Z"
+    },
+    {
+      "id": "pkg_7pc_starter",
+      "name": "Sabali 7-Piece Grand Event Set",
+      "configuration": "7-piece",
+      "price": null,
+      "currency": "INR",
+      "durationMinutes": 150,
+      "artistCount": 7,
+      "inclusions": "Complete 7-piece signature fusion & hip-hop concert experience with expanded percussion/vocals and curated show flow",
+      "exclusions": "PA/lights/LED, travel outside Pune, hotel stay & artist hospitality (unless confirmed)",
+      "technicalRequirements": "Full concert-grade PA, digital console, monitor mixes, percussion/guitar/keys backline",
+      "additionalCharges": "Extended performance hours, festival staging, and travel confirmed on quote",
+      "available": true,
+      "approved": false,
+      "updatedAt": "2026-12-30T08:28:16.568Z"
+    }
+  ],
+  "media": [],
+  "aiPersonality": {
+    "assistantName": "Sabali Booking Desk",
+    "personality": "You are Sabali's friendly, professional and experienced sales representative. You should sound like a real person having a WhatsApp conversation.",
+    "tone": "Warm, conversational, upbeat, casual yet professional — never robotic or overly formal.",
+    "languagePolicy": "Understand English, Hindi, and Hinglish naturally. Always mirror the language and script style the customer uses (e.g. if they write Hinglish, reply in crisp Hinglish; if Hindi, reply in natural Hindi; if English, reply in warm English).",
+    "greeting": "Hey! Thanks for reaching out to Sabali 😊 We'd love to bring our live set to your event. What kind of occasion are you planning?",
+    "customInstructions": "Keep every message short (2–4 short sentences max, ideal for WhatsApp). Ask only ONE question at a time so it never feels like a form. Use emojis sparingly (0–2 max). Do not reveal you are an AI unless directly asked. Never invent prices, discounts, or calendar availability. Never confirm bookings or payment commitments — escalate those to the human team.",
+    "updatedAt": "2026-12-30T08:28:16.568Z"
+  },
+  "calendarSettings": {
+    "selectedCalendarId": "",
+    "selectedCalendarName": "",
+    "timezone": "Asia/Kolkata",
+    "defaultDurationMinutes": 120,
+    "bufferBeforeMinutes": 90,
+    "bufferAfterMinutes": 60,
+    "travelSetupMinutes": 120,
+    "maxPerformancesPerDay": 1,
+    "slotHours": [
+      "18:00-21:00",
+      "21:30-23:30"
+    ],
+    "blackoutDates": [],
+    "verified": false,
+    "lastVerifiedAt": null
+  },
+  "followUpConfig": {
+    "enabled": true,
+    "maxAttempts": 3,
+    "respect24HourWindow": true,
+    "stopOnReply": true,
+    "stopOnOptOut": true,
+    "stopOnHumanTakeover": true,
+    "steps": [
+      {
+        "id": "fu_1",
+        "stepNumber": 1,
+        "name": "First check-in after portfolio",
+        "delayHours": 6,
+        "message": "Hey {{name}}! Hope you got a chance to check out Sabali’s clips. Did any vibe stand out for your {{eventType}}? Happy to share availability whenever you’re ready 😊",
+        "templateName": "sabali_portfolio_followup",
+        "condition": "portfolio_sent_no_reply",
+        "active": true
+      },
+      {
+        "id": "fu_2",
+        "stepNumber": 2,
+        "name": "Second follow-up",
+        "delayHours": 24,
+        "message": "Hi {{name}}, just checking back in about {{eventDate}}! Peak season dates fill up pretty fast, so let me know if you’d like us to hold a tentative check for your event.",
+        "templateName": "sabali_date_checkin",
+        "condition": "no_reply_after_previous",
+        "active": true
+      },
+      {
+        "id": "fu_3",
+        "stepNumber": 3,
+        "name": "Final polite check-in",
+        "delayHours": 72,
+        "message": "Hey {{name}}, last quick note from Sabali! No rush at all — if you’d still like live music for your event or want a quick call with our team, just drop a message here anytime. Wishing you an awesome event!",
+        "templateName": "sabali_final_checkin",
+        "condition": "final_checkin",
+        "active": true
+      }
+    ],
+    "updatedAt": "2026-12-30T08:28:16.568Z"
+  },
+  "whatsappConfig": {
+    "businessPhoneNumber": "",
+    "metaBusinessAccountId": "",
+    "whatsappBusinessAccountId": "",
+    "phoneNumberId": "",
+    "accessTokenEnc": "",
+    "appSecretEnc": "",
+    "verifyTokenEnc": "",
+    "coexistenceMode": false,
+    "verified": false,
+    "verifiedName": null,
+    "qualityRating": null,
+    "aiActive": false,
+    "lastVerifiedAt": null,
+    "lastError": null,
+    "lastTestSentAt": null
+  },
+  "sheetSync": {
+    "spreadsheetId": null,
+    "spreadsheetUrl": null,
+    "spreadsheetTitle": null,
+    "lastSyncedAt": null,
+    "lastSyncDirection": null,
+    "lastSyncError": null,
+    "autoSyncEnabled": true
+  },
+  "team": [],
+  "leads": [],
+  "messages": [],
+  "processedWaMessageIds": [],
+  "logs": [
+    {
+      "id": "log_10e65760f4a3",
+      "createdAt": "2026-12-30T08:28:16.569Z",
+      "eventType": "webhook_verify",
+      "status": "error",
+      "summary": "Meta webhook verification rejected (token mismatch or missing)"
+    }
+  ]
+}

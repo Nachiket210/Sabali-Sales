@@ -1,0 +1,6 @@
+{
+  "name": "Sabali Sales Assistant",
+  "description": "AI-powered WhatsApp sales assistant, Google Sheets CRM, and live Google Calendar availability dashboard for Sabali live music band in Pune, India.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
