@@ -914,6 +914,12 @@ export default function App() {
             </div>
           ) : null}
         </main>
+        <footer className="px-4 sm:px-8 py-4 border-t border-slate-200/80 dark:border-slate-800/80 text-xs text-slate-500 dark:text-slate-400">
+          <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
+            <span>{data?.client.name || 'Sabali'} Sales Assistant</span>
+            <span>© {new Date().getFullYear()} Nachiket Deodikar. All rights reserved.</span>
+          </div>
+        </footer>
       </div>
 
       {/* Alerts Drawer */}

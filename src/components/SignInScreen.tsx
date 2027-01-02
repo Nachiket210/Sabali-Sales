@@ -204,8 +204,9 @@ export function SignInScreen({
           </div>
         </div>
 
-        <div className="text-xs text-slate-500 dark:text-slate-500">
-          Sabali Booking Automation · Pune, India
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-500">
+          <span>Sabali Booking Automation · Pune, India</span>
+          <span>© {new Date().getFullYear()} Nachiket Deodikar. All rights reserved.</span>
         </div>
       </div>
     </div>
