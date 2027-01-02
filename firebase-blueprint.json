@@ -1,0 +1,136 @@
+{
+  "entities": {
+    "ClientWorkspace": {
+      "title": "ClientWorkspace",
+      "description": "Metadata for an isolated multi-tenant client sales assistant workspace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[a-z0-9][a-z0-9-]{0,47}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "industry": { "type": "string", "maxLength": 120 },
+        "baseCity": { "type": "string", "maxLength": 120 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "isDefault": { "type": "boolean" },
+        "leadCount": { "type": "number" },
+        "aiActive": { "type": "boolean" },
+        "whatsappVerified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "ownerUid", "isDefault", "createdAt", "updatedAt"]
+    },
+    "ClientMember": {
+      "title": "ClientMember",
+      "description": "Per-client team membership record controlling RBAC access.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "name": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "sales"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "clientId", "email", "role", "active", "createdAt", "updatedAt"]
+    },
+    "UserWorkspaceIndex": {
+      "title": "UserWorkspaceIndex",
+      "description": "Maps a verified user email key to the client IDs they may access.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "clientIds": { "type": "array", "description": "Bounded list of accessible client IDs (max 50)." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "clientIds", "updatedAt"]
+    },
+    "ClientSectionState": {
+      "title": "ClientSectionState",
+      "description": "Structured configuration document for a single client workspace section.",
+      "type": "object",
+      "properties": {
+        "section": { "type": "string", "enum": ["businessProfile", "packages", "media", "aiPersonality", "calendarSettings", "followUpConfig", "whatsappPublic", "sheetSync", "alertSettings"] },
+        "data": { "type": "object", "description": "Native Firestore map containing the section state." },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["section", "data", "updatedAt", "updatedByUid"]
+    },
+    "Lead": {
+      "title": "Lead",
+      "description": "Sales lead record scoped strictly to one client workspace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "name": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["new", "active", "interested", "qualified", "negotiating", "booked", "lost"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "clientId", "status", "updatedAt"]
+    },
+    "ConversationMessage": {
+      "title": "ConversationMessage",
+      "description": "Individual WhatsApp or simulated message belonging to a lead.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "leadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "direction": { "type": "string", "enum": ["in", "out"] },
+        "sender": { "type": "string", "enum": ["customer", "ai", "human"] },
+        "text": { "type": "string", "maxLength": 5000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "clientId", "leadId", "direction", "sender", "createdAt"]
+    },
+    "LeadAlert": {
+      "title": "LeadAlert",
+      "description": "Actionable notification raised when a human team member needs to reply or review a lead.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "leadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reason": { "type": "string", "maxLength": 120 },
+        "summary": { "type": "string", "maxLength": 300 },
+        "resolved": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "clientId", "leadId", "reason", "resolved", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/clients/{clientId}": {
+      "schema": { "$ref": "ClientWorkspace" },
+      "description": "Top-level client workspaces isolated by clientId."
+    },
+    "/clients/{clientId}/members/{memberKey}": {
+      "schema": { "$ref": "ClientMember" },
+      "description": "Active team members and roles for each client workspace."
+    },
+    "/clients/{clientId}/state/{sectionId}": {
+      "schema": { "$ref": "ClientSectionState" },
+      "description": "Per-client configuration sections stored as native Firestore maps."
+    },
+    "/clients/{clientId}/leads/{leadId}": {
+      "schema": { "$ref": "Lead" },
+      "description": "Leads CRM records scoped to each client workspace."
+    },
+    "/clients/{clientId}/messages/{messageId}": {
+      "schema": { "$ref": "ConversationMessage" },
+      "description": "Conversation messages scoped to each client workspace."
+    },
+    "/clients/{clientId}/alerts/{alertId}": {
+      "schema": { "$ref": "LeadAlert" },
+      "description": "Human-reply and escalation alerts scoped to each client workspace."
+    },
+    "/userWorkspaces/{emailKey}": {
+      "schema": { "$ref": "UserWorkspaceIndex" },
+      "description": "Index mapping a verified user email to the client workspaces they can access."
+    }
+  }
+}

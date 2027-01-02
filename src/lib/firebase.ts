@@ -29,6 +29,34 @@ provider.setCustomParameters({ prompt: 'consent' });
 let isSigningIn = false;
 let cachedGoogleAccessToken: string | null = null;
 
+export const DEFAULT_CLIENT_ID = 'sabali';
+const ACTIVE_CLIENT_KEY = 'sales-active-client-id';
+
+let activeClientId: string = (() => {
+  try {
+    const saved = window.localStorage.getItem(ACTIVE_CLIENT_KEY)?.trim().toLowerCase();
+    if (saved && /^[a-z0-9][a-z0-9-]{0,47}$/.test(saved)) return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_CLIENT_ID;
+})();
+
+export function getActiveClientId(): string {
+  return activeClientId;
+}
+
+export function setActiveClientId(clientId: string): void {
+  const next = clientId.trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(next)) return;
+  activeClientId = next;
+  try {
+    window.localStorage.setItem(ACTIVE_CLIENT_KEY, next);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function getGoogleAccessToken(): string | null {
   return cachedGoogleAccessToken;
 }
@@ -94,7 +122,7 @@ export async function logout(): Promise<void> {
 export async function apiFetch<T = unknown>(
   input: string,
   init: RequestInit = {},
-  options: { includeGoogleToken?: boolean } = {},
+  options: { includeGoogleToken?: boolean; clientId?: string } = {},
 ): Promise<T> {
   await auth.authStateReady();
   const user = auth.currentUser;
@@ -105,6 +133,7 @@ export async function apiFetch<T = unknown>(
   const idToken = await user.getIdToken();
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${idToken}`);
+  headers.set('x-client-id', options.clientId ?? activeClientId);
   if (options.includeGoogleToken && cachedGoogleAccessToken) {
     headers.set('x-google-access-token', cachedGoogleAccessToken);
   }

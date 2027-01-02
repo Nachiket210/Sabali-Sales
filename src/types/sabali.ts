@@ -110,6 +110,8 @@ export interface CalendarSettings {
   blackoutDates: BlackoutDate[];
   verified: boolean;
   lastVerifiedAt: string | null;
+  hasServerCredentials?: boolean;
+  serverCredentialType?: 'service_account' | 'refresh_token' | null;
 }
 
 export interface CalendarEventSummary {
@@ -312,7 +314,45 @@ export interface DashboardStats {
   monthlyStats: MonthlyMetric[];
 }
 
+export interface LeadAlert {
+  id: string;
+  clientId: string;
+  leadId: string;
+  leadName: string;
+  phone: string;
+  reason: string;
+  summary: string;
+  resolved: boolean;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+}
+
+export interface AlertSettings {
+  webhookUrl: string;
+  enabled: boolean;
+  notifyOnEscalation: boolean;
+  notifyOnHumanTakeover: boolean;
+  notifyOnOptOut: boolean;
+}
+
+export interface ClientSummary {
+  id: string;
+  name: string;
+  industry: string;
+  baseCity: string;
+  createdAt: string;
+  isDefault?: boolean;
+  leadCount?: number;
+  aiActive?: boolean;
+  whatsappVerified?: boolean;
+  unresolvedAlerts?: number;
+}
+
 export interface BootstrapResponse {
+  client: ClientSummary;
+  clients: ClientSummary[];
+  isPlatformAdmin: boolean;
   currentUser: {
     uid: string;
     email: string;
@@ -329,6 +369,8 @@ export interface BootstrapResponse {
   sheetSync: SheetSyncState;
   team: TeamMember[];
   leads: Lead[];
+  alerts: LeadAlert[];
+  alertSettings: AlertSettings;
   stats: DashboardStats;
   setupSteps: SetupStepStatus[];
   logs: WebhookLog[];

@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { ListChecks, Plus, Save, Trash2 } from 'lucide-react';
+import { ListChecks, Plus, Save, Send, Trash2 } from 'lucide-react';
 import { apiFetch } from '../lib/firebase';
 import type { FollowUpConfig, FollowUpStep, SetupStepStatus } from '../types/sabali';
 
 interface FollowUpsSectionProps {
   config: FollowUpConfig;
+  isAdmin: boolean;
   onUpdated: (cfg: FollowUpConfig, steps: SetupStepStatus[]) => void;
   onNotify: (msg: string, type?: 'success' | 'error') => void;
 }
@@ -19,11 +20,13 @@ interface EligibleLead {
   reason: string;
 }
 
-export function FollowUpsSection({ config, onUpdated, onNotify }: FollowUpsSectionProps) {
+export function FollowUpsSection({ config, isAdmin, onUpdated, onNotify }: FollowUpsSectionProps) {
   const [form, setForm] = useState<FollowUpConfig>(config);
   const [saving, setSaving] = useState(false);
   const [eligible, setEligible] = useState<EligibleLead[] | null>(null);
   const [evaluating, setEvaluating] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [runSummary, setRunSummary] = useState<string | null>(null);
 
   const handleSave = async () => {
     setSaving(true);
@@ -60,6 +63,26 @@ export function FollowUpsSection({ config, onUpdated, onNotify }: FollowUpsSecti
       onNotify(err instanceof Error ? err.message : 'Evaluation failed', 'error');
     } finally {
       setEvaluating(false);
+    }
+  };
+
+  const handleRunNow = async () => {
+    setRunning(true);
+    setRunSummary(null);
+    try {
+      const res = await apiFetch<{
+        checked: number;
+        sent: number;
+        skipped: number;
+        failed: number;
+      }>('/api/follow-ups/run', { method: 'POST' });
+      const msg = `Checked ${res.checked}: ${res.sent} sent, ${res.skipped} skipped, ${res.failed} failed.`;
+      setRunSummary(msg);
+      onNotify(msg, res.failed > 0 ? 'error' : 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Follow-up run failed', 'error');
+    } finally {
+      setRunning(false);
     }
   };
 
@@ -105,7 +128,7 @@ export function FollowUpsSection({ config, onUpdated, onNotify }: FollowUpsSecti
             Configure polite check-ins while honoring WhatsApp&apos;s 24-hour window, approved template rules, and opt-outs.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={handleEvaluate}
@@ -115,6 +138,17 @@ export function FollowUpsSection({ config, onUpdated, onNotify }: FollowUpsSecti
             <ListChecks className="h-3.5 w-3.5" />
             <span>{evaluating ? 'Checking...' : 'Check queue'}</span>
           </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => void handleRunNow()}
+              disabled={running}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/70"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>{running ? 'Sending...' : 'Send due now'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleSave}
@@ -125,6 +159,13 @@ export function FollowUpsSection({ config, onUpdated, onNotify }: FollowUpsSecti
             <span>{saving ? 'Saving...' : 'Save rules'}</span>
           </button>
         </div>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 px-4 py-3 text-xs text-slate-600 dark:text-slate-400">
+        Scheduled automatically every 30 minutes on Vercel via <code className="font-mono">/api/cron/follow-ups</code> (set <code className="font-mono">CRON_SECRET</code> in Vercel Environment Variables).
+        {runSummary && (
+          <div className="mt-1 font-medium text-slate-900 dark:text-white">{runSummary}</div>
+        )}
       </div>
 
       {/* Global policy toggles */}

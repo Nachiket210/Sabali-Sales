@@ -1,8 +1,113 @@
+import crypto from 'node:crypto';
 import type {
   AvailabilityCheckResult,
   CalendarEventSummary,
   CalendarSettings,
 } from '../src/types/sabali.ts';
+import { getCurrentClientId, getDecryptedCalendarAuth } from './store.ts';
+
+const tokenCache = new Map<string, { token: string; expiresAt: number }>();
+
+function base64Url(input: string | Buffer): string {
+  return Buffer.from(input).toString('base64url');
+}
+
+export async function resolveServerCalendarAccessToken(): Promise<string | undefined> {
+  const clientId = getCurrentClientId();
+  const cached = tokenCache.get(clientId);
+  if (cached && cached.expiresAt > Date.now() + 60_000) {
+    return cached.token;
+  }
+
+  const creds = getDecryptedCalendarAuth();
+
+  // Option 1: Service Account JSON (share the target calendar read-only with client_email)
+  if (creds.serviceAccountJson) {
+    try {
+      const sa = JSON.parse(creds.serviceAccountJson) as {
+        client_email?: string;
+        private_key?: string;
+        token_uri?: string;
+      };
+      if (!sa.client_email || !sa.private_key) return undefined;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const tokenUri = sa.token_uri || 'https://oauth2.googleapis.com/token';
+      const header = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+      const claim = base64Url(
+        JSON.stringify({
+          iss: sa.client_email,
+          scope: 'https://www.googleapis.com/auth/calendar.readonly',
+          aud: tokenUri,
+          iat: nowSec,
+          exp: nowSec + 3600,
+        }),
+      );
+      const unsigned = `${header}.${claim}`;
+      const signer = crypto.createSign('RSA-SHA256');
+      signer.update(unsigned);
+      signer.end();
+      const signature = base64Url(signer.sign(sa.private_key));
+      const assertion = `${unsigned}.${signature}`;
+
+      const res = await fetch(tokenUri, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+          assertion,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) return undefined;
+      const data = (await res.json()) as { access_token?: string; expires_in?: number };
+      if (!data.access_token) return undefined;
+      tokenCache.set(clientId, {
+        token: data.access_token,
+        expiresAt: Date.now() + (data.expires_in ?? 3000) * 1000,
+      });
+      return data.access_token;
+    } catch {
+      return undefined;
+    }
+  }
+
+  // Option 2: OAuth Refresh Token exchange
+  if (creds.oauthRefreshToken && creds.oauthClientId && creds.oauthClientSecret) {
+    try {
+      const res = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          refresh_token: creds.oauthRefreshToken,
+          client_id: creds.oauthClientId,
+          client_secret: creds.oauthClientSecret,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) return undefined;
+      const data = (await res.json()) as { access_token?: string; expires_in?: number };
+      if (!data.access_token) return undefined;
+      tokenCache.set(clientId, {
+        token: data.access_token,
+        expiresAt: Date.now() + (data.expires_in ?? 3000) * 1000,
+      });
+      return data.access_token;
+    } catch {
+      return undefined;
+    }
+  }
+
+  return undefined;
+}
+
+export function clearServerCalendarTokenCache(clientId?: string): void {
+  if (clientId) {
+    tokenCache.delete(clientId);
+  } else {
+    tokenCache.clear();
+  }
+}
 
 export interface GoogleCalendarListItem {
   id: string;
@@ -104,8 +209,12 @@ export async function checkDateAvailability(params: {
   city?: string;
   settings: CalendarSettings;
   googleAccessToken?: string;
+  brandName?: string;
+  baseCity?: string;
 }): Promise<AvailabilityCheckResult> {
-  const { date, city, settings, googleAccessToken } = params;
+  const { date, city, settings, googleAccessToken, brandName, baseCity } = params;
+  const label = brandName?.trim() || 'The team';
+  const homeCity = (baseCity ?? 'pune').trim().toLowerCase();
 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     return {
@@ -126,21 +235,21 @@ export async function checkDateAvailability(params: {
       date,
       city,
       status: 'blackout',
-      message: `Sabali is blocked / unavailable on ${date}${blackout.reason ? ` (${blackout.reason})` : ''}.`,
+      message: `${label} is blocked / unavailable on ${date}${blackout.reason ? ` (${blackout.reason})` : ''}.`,
       conflictingEvents: [],
       availableSlots: [],
       source: 'blackout_rule',
     };
   }
 
-  // 2. Real Google Calendar read-only verification (never invent availability!)
-  if (!googleAccessToken || !settings.selectedCalendarId) {
+  // 2. Real Google Calendar read-only verification (browser token or always-on server credentials)
+  const effectiveToken = googleAccessToken || (await resolveServerCalendarAccessToken());
+  if (!effectiveToken || !settings.selectedCalendarId) {
     return {
       date,
       city,
       status: 'calendar_not_connected',
-      message:
-        'Live Google Calendar access is not active right now, so availability for this date must be confirmed by the Sabali team.',
+      message: `Live Google Calendar access is not active right now, so availability for this date must be confirmed by the ${label} team.`,
       conflictingEvents: [],
       availableSlots: [],
       source: 'unverified',
@@ -149,7 +258,7 @@ export async function checkDateAvailability(params: {
 
   const { startIso, endIso } = toDayRangeIso(date, settings.timezone || 'Asia/Kolkata');
   const events = await fetchCalendarEventsForRange(
-    googleAccessToken,
+    effectiveToken,
     settings.selectedCalendarId,
     startIso,
     endIso,
@@ -162,7 +271,7 @@ export async function checkDateAvailability(params: {
       date,
       city,
       status: 'unavailable',
-      message: `Sabali already has an all-day hold/booking on ${date}.`,
+      message: `${label} already has an all-day hold/booking on ${date}.`,
       conflictingEvents: events,
       availableSlots: [],
       source: 'google_calendar',
@@ -174,7 +283,7 @@ export async function checkDateAvailability(params: {
       date,
       city,
       status: 'unavailable',
-      message: `Sabali has already reached the maximum of ${settings.maxPerformancesPerDay} performance(s) on ${date}.`,
+      message: `${label} has already reached the maximum of ${settings.maxPerformancesPerDay} booking(s) on ${date}.`,
       conflictingEvents: events,
       availableSlots: [],
       source: 'google_calendar',
@@ -183,7 +292,9 @@ export async function checkDateAvailability(params: {
 
   const bufferBefore =
     (settings.bufferBeforeMinutes || 0) +
-    (city && !city.toLowerCase().includes('pune') ? settings.travelSetupMinutes || 0 : 0);
+    (city && homeCity && !city.toLowerCase().includes(homeCity.split(',')[0].trim())
+      ? settings.travelSetupMinutes || 0
+      : 0);
   const bufferAfter = settings.bufferAfterMinutes || 0;
 
   const eventIntervals = events
@@ -222,7 +333,7 @@ export async function checkDateAvailability(params: {
       date,
       city,
       status: 'available',
-      message: `Sabali appears open on ${date} (no conflicting bookings found on the connected calendar; final confirmation requires human approval).`,
+      message: `${label} appears open on ${date} (no conflicting bookings found on the connected calendar; final confirmation requires human approval).`,
       conflictingEvents: [],
       availableSlots: availableSlots.length > 0 ? availableSlots : settings.slotHours,
       source: 'google_calendar',
@@ -234,7 +345,7 @@ export async function checkDateAvailability(params: {
       date,
       city,
       status: 'partial',
-      message: `Sabali has ${events.length} existing booking(s) on ${date}, with open slot(s) remaining after buffers: ${availableSlots.join(', ')}. Final confirmation requires human approval.`,
+      message: `${label} has ${events.length} existing booking(s) on ${date}, with open slot(s) remaining after buffers: ${availableSlots.join(', ')}. Final confirmation requires human approval.`,
       conflictingEvents: events,
       availableSlots,
       source: 'google_calendar',
@@ -245,7 +356,7 @@ export async function checkDateAvailability(params: {
     date,
     city,
     status: 'unavailable',
-    message: `Sabali is unavailable on ${date} after accounting for existing event times, setup, and travel buffers.`,
+    message: `${label} is unavailable on ${date} after accounting for existing event times, setup, and travel buffers.`,
     conflictingEvents: events,
     availableSlots: [],
     source: 'google_calendar',

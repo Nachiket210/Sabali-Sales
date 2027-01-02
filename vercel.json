@@ -2,5 +2,11 @@
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api" },
     { "source": "/((?!assets/|src/assets/|favicon.ico).*)", "destination": "/index.html" }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/follow-ups",
+      "schedule": "*/30 * * * *"
+    }
   ]
 }

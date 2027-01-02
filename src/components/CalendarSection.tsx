@@ -10,6 +10,7 @@ import type {
 
 interface CalendarSectionProps {
   settings: CalendarSettings;
+  isAdmin: boolean;
   hasGoogleToken: boolean;
   onReconnectGoogle: () => Promise<void>;
   onUpdated: (settings: CalendarSettings, steps: SetupStepStatus[]) => void;
@@ -24,6 +25,7 @@ interface CalOption {
 
 export function CalendarSection({
   settings,
+  isAdmin,
   hasGoogleToken,
   onReconnectGoogle,
   onUpdated,
@@ -44,6 +46,53 @@ export function CalendarSection({
   const [checkCity, setCheckCity] = useState('Pune');
   const [checkResult, setCheckResult] = useState<AvailabilityCheckResult | null>(null);
   const [checking, setChecking] = useState(false);
+  const [credMode, setCredMode] = useState<'service_account' | 'refresh_token'>('service_account');
+  const [serviceAccountJson, setServiceAccountJson] = useState('');
+  const [oauthClientId, setOauthClientId] = useState('');
+  const [oauthClientSecret, setOauthClientSecret] = useState('');
+  const [oauthRefreshToken, setOauthRefreshToken] = useState('');
+  const [savingCreds, setSavingCreds] = useState(false);
+
+  const handleSaveServerCreds = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingCreds(true);
+    try {
+      const payload =
+        credMode === 'service_account'
+          ? { serviceAccountJson }
+          : { oauthClientId, oauthClientSecret, oauthRefreshToken };
+      const res = await apiFetch<{
+        verified: boolean;
+        calendarSettings: CalendarSettings;
+        setupSteps: SetupStepStatus[];
+      }>('/api/calendar/server-credentials', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      setServiceAccountJson('');
+      setOauthClientSecret('');
+      setOauthRefreshToken('');
+      onUpdated(res.calendarSettings, res.setupSteps);
+      onNotify('Always-on server calendar access verified & saved.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not verify credentials', 'error');
+    } finally {
+      setSavingCreds(false);
+    }
+  };
+
+  const handleRemoveServerCreds = async () => {
+    try {
+      const res = await apiFetch<{
+        calendarSettings: CalendarSettings;
+        setupSteps: SetupStepStatus[];
+      }>('/api/calendar/server-credentials', { method: 'DELETE' });
+      onUpdated(res.calendarSettings, res.setupSteps);
+      onNotify('Removed server calendar credentials.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to remove credentials', 'error');
+    }
+  };
 
   const loadCalendars = async () => {
     setLoadingCals(true);
@@ -443,6 +492,117 @@ export function CalendarSection({
           </div>
         )}
       </form>
+
+      {isAdmin && (
+        <form
+          onSubmit={handleSaveServerCreds}
+          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                Always-on calendar check for live WhatsApp webhooks
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Browser OAuth tokens expire when you close the tab. Add encrypted read-only server credentials so live WhatsApp inquiries check real availability 24/7.
+              </p>
+            </div>
+            <span
+              className={`text-xs font-medium shrink-0 ${
+                settings.hasServerCredentials
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-amber-700 dark:text-amber-400'
+              }`}
+            >
+              {settings.hasServerCredentials
+                ? `Active (${settings.serverCredentialType === 'service_account' ? 'Service Account' : 'OAuth Refresh'})`
+                : 'Not configured'}
+            </span>
+          </div>
+
+          <div className="flex gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => setCredMode('service_account')}
+              className={`px-3 py-1.5 rounded-lg border font-medium ${
+                credMode === 'service_account'
+                  ? 'border-amber-600 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Service Account JSON
+            </button>
+            <button
+              type="button"
+              onClick={() => setCredMode('refresh_token')}
+              className={`px-3 py-1.5 rounded-lg border font-medium ${
+                credMode === 'refresh_token'
+                  ? 'border-amber-600 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              OAuth Refresh Token
+            </button>
+          </div>
+
+          {credMode === 'service_account' ? (
+            <label className="block space-y-1 text-xs">
+              <span className="font-medium text-slate-700 dark:text-slate-300">
+                Paste Google Service Account JSON (share your booking calendar read-only with its client_email)
+              </span>
+              <textarea
+                rows={4}
+                placeholder='{"type":"service_account","client_email":"...","private_key":"-----BEGIN PRIVATE KEY-----..."}'
+                value={serviceAccountJson}
+                onChange={(e) => setServiceAccountJson(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 font-mono text-[11px]"
+              />
+            </label>
+          ) : (
+            <div className="grid sm:grid-cols-3 gap-3 text-xs">
+              <input
+                placeholder="OAuth Client ID"
+                value={oauthClientId}
+                onChange={(e) => setOauthClientId(e.target.value)}
+                className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2"
+              />
+              <input
+                type="password"
+                placeholder="OAuth Client Secret"
+                value={oauthClientSecret}
+                onChange={(e) => setOauthClientSecret(e.target.value)}
+                className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2"
+              />
+              <input
+                type="password"
+                placeholder="OAuth Refresh Token"
+                value={oauthRefreshToken}
+                onChange={(e) => setOauthRefreshToken(e.target.value)}
+                className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2"
+              />
+            </div>
+          )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={savingCreds}
+              className="px-4 py-2 text-xs font-medium rounded-lg bg-amber-700 hover:bg-amber-800 text-white disabled:opacity-60"
+            >
+              {savingCreds ? 'Verifying...' : 'Verify & save encrypted'}
+            </button>
+            {settings.hasServerCredentials && (
+              <button
+                type="button"
+                onClick={() => void handleRemoveServerCreds()}
+                className="px-3 py-2 text-xs font-medium rounded-lg border border-red-200 dark:border-red-900 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+              >
+                Remove credentials
+              </button>
+            )}
+          </div>
+        </form>
+      )}
     </div>
   );
 }

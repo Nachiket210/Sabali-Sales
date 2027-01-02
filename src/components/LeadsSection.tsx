@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ArrowUpDown, Download, Plus, Search, Trash2, X } from 'lucide-react';
-import { apiFetch, auth } from '../lib/firebase';
+import { apiFetch, auth, getActiveClientId } from '../lib/firebase';
 import type { Lead, LeadStatus, PackageItem, TeamMember, UserRole } from '../types/sabali';
 
 interface LeadsSectionProps {
@@ -91,15 +91,19 @@ export function LeadsSection({
       const user = auth.currentUser;
       if (!user) throw new Error('Sign in required.');
       const token = await user.getIdToken();
+      const clientId = getActiveClientId();
       const res = await fetch('/api/leads/export', {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'x-client-id': clientId,
+        },
       });
       if (!res.ok) throw new Error('Failed to export CSV');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'sabali-leads.csv';
+      a.download = `${clientId}-leads.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();

@@ -7,6 +7,7 @@ import type {
   SimulatorResult,
 } from '../src/types/sabali.ts';
 import { checkDateAvailability } from './googleCalendar.ts';
+import { dispatchLeadAlert } from './alerts.ts';
 import { generateSalesResponse, transcribeAudioNote } from './gemini.ts';
 import {
   addLog,
@@ -328,6 +329,8 @@ export async function processIncomingMessageWorkflow(
         city: analysis.requestedCity || lead.city || undefined,
         settings: store.calendarSettings,
         googleAccessToken: input.googleAccessToken,
+        brandName: store.businessProfile.bandName,
+        baseCity: store.businessProfile.baseCity,
       });
 
       addLog({
@@ -401,6 +404,23 @@ export async function processIncomingMessageWorkflow(
       status: 'warning',
       summary: `Escalation flagged: ${analysis.escalationReason}`,
       detail: `Lead: ${lead.name || phone}`,
+    });
+    void dispatchLeadAlert({
+      leadId: lead.id,
+      leadName: lead.name || phone,
+      phone,
+      reason: analysis.escalationReason,
+      summary: effectiveText.slice(0, 220),
+      kind: 'escalation',
+    });
+  } else if (analysis.extractedLeadUpdates.optOut) {
+    void dispatchLeadAlert({
+      leadId: lead.id,
+      leadName: lead.name || phone,
+      phone,
+      reason: 'opt_out',
+      summary: `Customer requested to stop messages: ${effectiveText.slice(0, 180)}`,
+      kind: 'opt_out',
     });
   }
 

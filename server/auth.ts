@@ -205,7 +205,7 @@ export async function requireAuth(
 ): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Sign in required to access Sabali CRM.' });
+    res.status(401).json({ error: 'Sign in required to access the CRM.' });
     return;
   }
 
@@ -219,7 +219,7 @@ export async function requireAuth(
     const decoded = await verifyFirebaseIdToken(token);
     if (decoded.email && decoded.email_verified !== true) {
       res.status(403).json({
-        error: 'Please verify your Google email address before accessing Sabali CRM.',
+        error: 'Please verify your Google email address before accessing the CRM.',
       });
       return;
     }
@@ -230,7 +230,7 @@ export async function requireAuth(
     if (!member) {
       res.status(403).json({
         error:
-          'Your Google account does not have access to this Sabali workspace. Ask the administrator to add your email in Team settings.',
+          'Your Google account does not have access to this client workspace. Ask an administrator to add your email in Team settings.',
       });
       return;
     }

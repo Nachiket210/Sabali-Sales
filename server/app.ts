@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express, { type Request } from 'express';
 import { z } from 'zod';
+import { dispatchLeadAlert } from './alerts.ts';
 import { requireAdmin, requireAuth, type AuthRequest } from './auth.ts';
 import {
   encryptSecret,
@@ -11,8 +12,10 @@ import {
 import { isGeminiConfigured } from './gemini.ts';
 import {
   checkDateAvailability,
+  clearServerCalendarTokenCache,
   fetchCalendarEventsForRange,
   listGoogleCalendars,
+  resolveServerCalendarAccessToken,
 } from './googleCalendar.ts';
 import {
   createSabaliSpreadsheet,
@@ -21,26 +24,45 @@ import {
 } from './googleSheets.ts';
 import { createRateLimiter } from './rateLimit.ts';
 import {
+  DEFAULT_CLIENT_ID,
   addLog,
+  clientExists,
   computeDashboardStats,
   computeSetupSteps,
+  createClient,
+  deleteClient,
   genId,
+  getClientSummary,
+  getCurrentClientId,
   getDecryptedWhatsAppSecrets,
+  getPublicCalendarSettings,
   getPublicWhatsAppConfig,
+  isPlatformAdminEmail,
+  listAllClientIds,
+  listClientsForUser,
   loadStore,
   normalizePhone,
+  runWithClient,
+  sanitizeClientId,
   saveStore,
+  updateClientMeta,
 } from './store.ts';
 import {
   downloadMetaMediaAsBase64,
+  sendWhatsAppTemplateMessage,
   sendWhatsAppTextMessage,
   verifyWhatsAppConnection,
 } from './whatsapp.ts';
 import { findOrCreateLead, processIncomingMessageWorkflow } from './workflow.ts';
 import type {
+  AlertSettings,
   BootstrapResponse,
+  ConversationMessage,
+  Lead,
+  LeadAlert,
   MediaAsset,
   PackageItem,
+  TeamMember,
 } from '../src/types/sabali.ts';
 
 export const app = express();
@@ -71,11 +93,45 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
 });
 
+// Client scoping middleware for all API routes except health & webhooks (which set client explicitly)
+app.use('/api', (req, res, next) => {
+  if (
+    req.path === '/health' ||
+    req.path.startsWith('/webhook/') ||
+    req.path.startsWith('/cron/')
+  ) {
+    next();
+    return;
+  }
+  const rawHeader = req.header('x-client-id');
+  const rawQuery = typeof req.query['clientId'] === 'string' ? req.query['clientId'] : undefined;
+  const rawClientId = rawHeader || rawQuery;
+
+  // Management routes operate across clients, defaulting context to sabali for auth checks
+  if (req.path === '/clients' || req.path.startsWith('/clients/')) {
+    runWithClient(DEFAULT_CLIENT_ID, () => next());
+    return;
+  }
+
+  if (!rawClientId) {
+    runWithClient(DEFAULT_CLIENT_ID, () => next());
+    return;
+  }
+
+  const safeId = sanitizeClientId(rawClientId);
+  if (!safeId || !clientExists(safeId)) {
+    res.status(404).json({ error: 'Selected client workspace was not found.' });
+    return;
+  }
+
+  runWithClient(safeId, () => next());
+});
+
 // =========================================================================
-// PUBLIC META WHATSAPP CLOUD API WEBHOOKS
+// PUBLIC META WHATSAPP CLOUD API WEBHOOKS (DEFAULT & PER-CLIENT)
 // =========================================================================
 
-app.get('/api/webhook/whatsapp', webhookLimiter, (req, res) => {
+function handleWebhookVerify(req: Request, res: express.Response): void {
   const mode = req.query['hub.mode'];
   const token = req.query['hub.verify_token'];
   const challenge = req.query['hub.challenge'];
@@ -97,9 +153,10 @@ app.get('/api/webhook/whatsapp', webhookLimiter, (req, res) => {
     summary: 'Meta webhook verification rejected (token mismatch or missing)',
   });
   res.sendStatus(403);
-});
+}
 
-app.post('/api/webhook/whatsapp', webhookLimiter, (req: RawBodyRequest, res) => {
+function handleWebhookPost(req: RawBodyRequest, res: express.Response): void {
+  const clientId = getCurrentClientId();
   const secrets = getDecryptedWhatsAppSecrets();
 
   // Enforce HMAC signature verification whenever Meta App Secret is configured
@@ -149,8 +206,8 @@ app.post('/api/webhook/whatsapp', webhookLimiter, (req: RawBodyRequest, res) => 
 
   if (payload?.object !== 'whatsapp_business_account') return;
 
-  // Process asynchronously after ACK
-  void (async () => {
+  // Process asynchronously after ACK inside this exact client's isolated store context
+  void runWithClient(clientId, async () => {
     const store = loadStore();
     for (const entry of payload.entry ?? []) {
       for (const change of entry.changes ?? []) {
@@ -234,7 +291,96 @@ app.post('/api/webhook/whatsapp', webhookLimiter, (req: RawBodyRequest, res) => 
         }
       }
     }
-  })();
+  });
+}
+
+// Default (Sabali) webhook routes for backwards compatibility
+app.get('/api/webhook/whatsapp', webhookLimiter, (req, res) => {
+  runWithClient(DEFAULT_CLIENT_ID, () => handleWebhookVerify(req, res));
+});
+
+app.post('/api/webhook/whatsapp', webhookLimiter, (req: RawBodyRequest, res) => {
+  runWithClient(DEFAULT_CLIENT_ID, () => handleWebhookPost(req, res));
+});
+
+// Per-client webhook routes
+app.get('/api/webhook/whatsapp/:clientId', webhookLimiter, (req, res) => {
+  const safeId = sanitizeClientId(req.params['clientId']);
+  if (!safeId || !clientExists(safeId)) {
+    res.sendStatus(404);
+    return;
+  }
+  runWithClient(safeId, () => handleWebhookVerify(req, res));
+});
+
+app.post('/api/webhook/whatsapp/:clientId', webhookLimiter, (req: RawBodyRequest, res) => {
+  const safeId = sanitizeClientId(req.params['clientId']);
+  if (!safeId || !clientExists(safeId)) {
+    res.sendStatus(404);
+    return;
+  }
+  runWithClient(safeId, () => handleWebhookPost(req, res));
+});
+
+// =========================================================================
+// MULTI-CLIENT MANAGEMENT ROUTES
+// =========================================================================
+
+const createClientSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  industry: z.string().trim().max(80).optional(),
+  baseCity: z.string().trim().max(80).optional(),
+  about: z.string().trim().max(1000).optional(),
+  assistantName: z.string().trim().max(80).optional(),
+  contactPhone: z.string().trim().max(30).optional(),
+  contactEmail: z.string().trim().max(120).optional(),
+  slug: z.string().trim().max(48).optional(),
+});
+
+app.get('/api/clients', requireAuth, (req: AuthRequest, res) => {
+  const clients = listClientsForUser(req.user!.email);
+  res.json({ clients });
+});
+
+app.post('/api/clients', requireAuth, (req: AuthRequest, res) => {
+  if (!isPlatformAdminEmail(req.user!.email)) {
+    res.status(403).json({
+      error: 'Only workspace administrators can add new client workspaces.',
+    });
+    return;
+  }
+  const parsed = createClientSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid client details.' });
+    return;
+  }
+  const created = createClient(parsed.data, req.user!.email, req.user!.name);
+  const clients = listClientsForUser(req.user!.email);
+  res.status(201).json({ client: created, clients });
+});
+
+app.delete('/api/clients/:clientId', requireAuth, (req: AuthRequest, res) => {
+  if (!isPlatformAdminEmail(req.user!.email)) {
+    res.status(403).json({
+      error: 'Only workspace administrators can delete client workspaces.',
+    });
+    return;
+  }
+  const safeId = sanitizeClientId(req.params['clientId']);
+  if (!safeId) {
+    res.status(400).json({ error: 'Invalid client ID.' });
+    return;
+  }
+  if (safeId === DEFAULT_CLIENT_ID) {
+    res.status(400).json({ error: 'The default Sabali client workspace cannot be deleted.' });
+    return;
+  }
+  const deleted = deleteClient(safeId);
+  if (!deleted) {
+    res.status(404).json({ error: 'Client workspace not found.' });
+    return;
+  }
+  res.json({ deleted: true, clients: listClientsForUser(req.user!.email) });
 });
 
 // =========================================================================
@@ -243,7 +389,11 @@ app.post('/api/webhook/whatsapp', webhookLimiter, (req: RawBodyRequest, res) => 
 
 app.get('/api/bootstrap', requireAuth, (req: AuthRequest, res) => {
   const store = loadStore();
+  const activeClientId = getCurrentClientId();
   const payload: BootstrapResponse = {
+    client: getClientSummary(activeClientId),
+    clients: listClientsForUser(req.user!.email),
+    isPlatformAdmin: isPlatformAdminEmail(req.user!.email),
     currentUser: {
       uid: req.user!.uid,
       email: req.user!.email,
@@ -254,7 +404,7 @@ app.get('/api/bootstrap', requireAuth, (req: AuthRequest, res) => {
     packages: store.packages,
     media: store.media,
     aiPersonality: store.aiPersonality,
-    calendarSettings: store.calendarSettings,
+    calendarSettings: getPublicCalendarSettings(),
     followUpConfig: store.followUpConfig,
     whatsappConfig: getPublicWhatsAppConfig(),
     sheetSync: store.sheetSync,
@@ -262,12 +412,166 @@ app.get('/api/bootstrap', requireAuth, (req: AuthRequest, res) => {
     leads: [...store.leads].sort((a, b) =>
       b.lastConversationAt.localeCompare(a.lastConversationAt),
     ),
+    alerts: [...(store.alerts ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    alertSettings: store.alertSettings,
     stats: computeDashboardStats(),
     setupSteps: computeSetupSteps(),
     logs: store.logs.slice(0, 100),
     geminiConfigured: isGeminiConfigured(),
   };
   res.json(payload);
+});
+
+// ---- FIRESTORE HYDRATION BRIDGE ----
+// Allows the authenticated client to hydrate a fresh serverless instance from durable Firestore records.
+app.post('/api/sync/hydrate', requireAuth, (req: AuthRequest, res) => {
+  const store = loadStore();
+  const body = req.body as {
+    businessProfile?: typeof store.businessProfile;
+    packages?: PackageItem[];
+    media?: MediaAsset[];
+    aiPersonality?: typeof store.aiPersonality;
+    calendarSettings?: typeof store.calendarSettings;
+    followUpConfig?: typeof store.followUpConfig;
+    sheetSync?: typeof store.sheetSync;
+    alertSettings?: AlertSettings;
+    team?: TeamMember[];
+    leads?: Lead[];
+    messages?: ConversationMessage[];
+    alerts?: LeadAlert[];
+  };
+
+  if (body.businessProfile && typeof body.businessProfile === 'object') {
+    store.businessProfile = { ...store.businessProfile, ...body.businessProfile };
+    updateClientMeta(getCurrentClientId(), {
+      name: store.businessProfile.bandName,
+      baseCity: store.businessProfile.baseCity,
+    });
+  }
+  if (Array.isArray(body.packages)) store.packages = body.packages;
+  if (Array.isArray(body.media)) store.media = body.media;
+  if (body.aiPersonality && typeof body.aiPersonality === 'object') {
+    store.aiPersonality = { ...store.aiPersonality, ...body.aiPersonality };
+  }
+  if (body.calendarSettings && typeof body.calendarSettings === 'object') {
+    store.calendarSettings = {
+      ...store.calendarSettings,
+      ...body.calendarSettings,
+    };
+  }
+  if (body.followUpConfig && typeof body.followUpConfig === 'object') {
+    store.followUpConfig = { ...store.followUpConfig, ...body.followUpConfig };
+  }
+  if (body.sheetSync && typeof body.sheetSync === 'object') {
+    store.sheetSync = { ...store.sheetSync, ...body.sheetSync };
+  }
+  if (body.alertSettings && typeof body.alertSettings === 'object') {
+    store.alertSettings = { ...store.alertSettings, ...body.alertSettings };
+  }
+  if (Array.isArray(body.team) && body.team.length > 0 && req.user!.role === 'admin') {
+    store.team = body.team;
+  }
+  if (Array.isArray(body.leads)) {
+    const map = new Map<string, Lead>();
+    for (const l of store.leads) map.set(l.id, l);
+    for (const l of body.leads) {
+      const existing = map.get(l.id);
+      if (!existing || (l.updatedAt || '') >= (existing.updatedAt || '')) {
+        map.set(l.id, l);
+      }
+    }
+    store.leads = Array.from(map.values());
+  }
+  if (Array.isArray(body.messages)) {
+    const map = new Map<string, ConversationMessage>();
+    for (const m of store.messages) map.set(m.id, m);
+    for (const m of body.messages) {
+      if (!map.has(m.id)) map.set(m.id, m);
+    }
+    store.messages = Array.from(map.values()).sort((a, b) =>
+      a.createdAt.localeCompare(b.createdAt),
+    );
+  }
+  if (Array.isArray(body.alerts)) {
+    const map = new Map<string, LeadAlert>();
+    for (const a of store.alerts ?? []) map.set(a.id, a);
+    for (const a of body.alerts) {
+      if (!map.has(a.id)) map.set(a.id, a);
+    }
+    store.alerts = Array.from(map.values()).sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt),
+    );
+  }
+
+  saveStore();
+  res.json({
+    hydrated: true,
+    client: getClientSummary(getCurrentClientId()),
+    leadsCount: store.leads.length,
+    alertsCount: store.alerts.length,
+  });
+});
+
+// ---- LEAD ALERTS (HUMAN REPLY QUEUE) ----
+app.get('/api/alerts', requireAuth, (_req, res) => {
+  const store = loadStore();
+  res.json({
+    alerts: [...(store.alerts ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    alertSettings: store.alertSettings,
+  });
+});
+
+app.post('/api/alerts/:alertId/resolve', requireAuth, (req: AuthRequest, res) => {
+  const store = loadStore();
+  const alert = (store.alerts ?? []).find((a) => a.id === req.params['alertId']);
+  if (!alert) {
+    res.status(404).json({ error: 'Alert not found.' });
+    return;
+  }
+  alert.resolved = true;
+  alert.resolvedBy = req.user!.email;
+  alert.resolvedAt = new Date().toISOString();
+  saveStore();
+  res.json({
+    alert,
+    alerts: [...store.alerts].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+  });
+});
+
+app.put('/api/alerts/settings', requireAuth, requireAdmin, (req, res) => {
+  const store = loadStore();
+  const body = req.body as Partial<AlertSettings>;
+  const webhookUrl = String(body.webhookUrl ?? '').trim();
+  if (webhookUrl && !isSafeHttpUrl(webhookUrl)) {
+    res.status(400).json({ error: 'Alert webhook URL must start with https:// or http://.' });
+    return;
+  }
+  store.alertSettings = {
+    webhookUrl,
+    enabled: Boolean(body.enabled),
+    notifyOnEscalation: body.notifyOnEscalation !== false,
+    notifyOnHumanTakeover: body.notifyOnHumanTakeover !== false,
+    notifyOnOptOut: body.notifyOnOptOut !== false,
+  };
+  saveStore();
+  res.json({ alertSettings: store.alertSettings });
+});
+
+app.post('/api/alerts/test', requireAuth, requireAdmin, async (_req, res) => {
+  const store = loadStore();
+  const sampleLead = store.leads[0];
+  const alert = await dispatchLeadAlert({
+    leadId: sampleLead?.id || 'test_lead',
+    leadName: sampleLead?.name || 'Test Inquiry',
+    phone: sampleLead?.phone || '+91 90000 00000',
+    reason: 'test_alert',
+    summary: 'Test human-reply alert triggered from Alert Settings.',
+    kind: 'escalation',
+  });
+  res.json({
+    alert,
+    alerts: [...store.alerts].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+  });
 });
 
 // ---- LEADS CRM ----
@@ -565,6 +869,10 @@ app.put('/api/business-profile', requireAuth, (req, res) => {
     updatedAt: new Date().toISOString(),
   };
   saveStore();
+  updateClientMeta(getCurrentClientId(), {
+    name: store.businessProfile.bandName,
+    baseCity: store.businessProfile.baseCity,
+  });
   res.json({ businessProfile: store.businessProfile, setupSteps: computeSetupSteps() });
 });
 
@@ -800,12 +1108,156 @@ app.post('/api/follow-ups/evaluate', requireAuth, (_req, res) => {
   res.json({ eligible });
 });
 
-// ---- GOOGLE CALENDAR (READ-ONLY) ----
+async function runDueFollowUpsForActiveClient(): Promise<{
+  checked: number;
+  sent: number;
+  skipped: number;
+  failed: number;
+  details: Array<{ leadId: string; phone: string; status: string; note: string }>;
+}> {
+  const store = loadStore();
+  if (!store.followUpConfig.enabled) {
+    return { checked: 0, sent: 0, skipped: 0, failed: 0, details: [] };
+  }
+  const nowMs = Date.now();
+  const details: Array<{ leadId: string; phone: string; status: string; note: string }> = [];
+  let checked = 0;
+  let sent = 0;
+  let skipped = 0;
+  let failed = 0;
+
+  for (const lead of store.leads) {
+    if (lead.optOut || lead.aiPaused || lead.status === 'booked' || lead.status === 'lost') {
+      continue;
+    }
+    if (lead.followUpCount >= store.followUpConfig.maxAttempts) continue;
+    if (!lead.nextFollowUpAt) continue;
+
+    const dueMs = new Date(lead.nextFollowUpAt).getTime();
+    if (!Number.isFinite(dueMs) || dueMs > nowMs) continue;
+
+    const step = store.followUpConfig.steps.find(
+      (s) => s.active && s.stepNumber === lead.followUpCount + 1,
+    );
+    if (!step) continue;
+
+    checked += 1;
+    const lastCustMs = lead.lastCustomerMessageAt
+      ? new Date(lead.lastCustomerMessageAt).getTime()
+      : 0;
+    const outside24h = nowMs - lastCustMs > 24 * 3600_000;
+    const rendered = step.message
+      .replace(/\{\{name\}\}/g, lead.name || 'there')
+      .replace(/\{\{eventType\}\}/g, lead.eventType || 'event')
+      .replace(/\{\{eventDate\}\}/g, lead.eventDate || 'your upcoming date');
+
+    const waResult =
+      store.followUpConfig.respect24HourWindow && outside24h
+        ? step.templateName
+          ? await sendWhatsAppTemplateMessage({
+              toPhone: lead.phone,
+              templateName: step.templateName,
+              bodyParams: [lead.name || 'there'],
+            })
+          : { ok: false, error: 'Outside 24h window and no approved templateName configured.' }
+        : await sendWhatsAppTextMessage(lead.phone, rendered);
+
+    if (!waResult.ok) {
+      if (waResult.error?.includes('Outside 24h window')) {
+        skipped += 1;
+        details.push({
+          leadId: lead.id,
+          phone: lead.phone,
+          status: 'skipped',
+          note: waResult.error,
+        });
+      } else {
+        failed += 1;
+        details.push({
+          leadId: lead.id,
+          phone: lead.phone,
+          status: 'failed',
+          note: waResult.error || 'Meta send failed',
+        });
+      }
+      continue;
+    }
+
+    const nowIso = new Date().toISOString();
+    store.messages.push({
+      id: genId('msg'),
+      waMessageId: waResult.waMessageId || genId('fu_out'),
+      leadId: lead.id,
+      phone: lead.phone,
+      direction: 'out',
+      sender: 'ai',
+      type: 'text',
+      text: rendered,
+      status: 'sent',
+      simulated: false,
+      createdAt: nowIso,
+    });
+    lead.followUpCount += 1;
+    lead.lastConversationAt = nowIso;
+    lead.lastMessagePreview = rendered.slice(0, 120);
+    lead.updatedAt = nowIso;
+    const nextStep = store.followUpConfig.steps.find(
+      (s) => s.active && s.stepNumber === lead.followUpCount + 1,
+    );
+    lead.nextFollowUpAt =
+      nextStep && lead.followUpCount < store.followUpConfig.maxAttempts
+        ? new Date(nowMs + Math.max(1, nextStep.delayHours) * 3600_000).toISOString()
+        : null;
+    sent += 1;
+    details.push({
+      leadId: lead.id,
+      phone: lead.phone,
+      status: 'sent',
+      note: outside24h ? `Template: ${step.templateName}` : `Step ${step.stepNumber} text sent`,
+    });
+  }
+
+  saveStore();
+  addLog({
+    eventType: 'followup_evaluated',
+    status: failed > 0 ? 'warning' : 'ok',
+    summary: `Follow-up runner: ${sent} sent, ${skipped} skipped, ${failed} failed`,
+  });
+  return { checked, sent, skipped, failed, details };
+}
+
+app.post('/api/follow-ups/run', requireAuth, requireAdmin, async (_req, res) => {
+  const result = await runDueFollowUpsForActiveClient();
+  res.json({ ...result, stats: computeDashboardStats() });
+});
+
+// Vercel Cron endpoint — loops through all client workspaces
+app.get('/api/cron/follow-ups', async (req, res) => {
+  const cronSecret = process.env['CRON_SECRET']?.trim();
+  if (!cronSecret) {
+    res.status(503).json({ error: 'CRON_SECRET is not configured on the server.' });
+    return;
+  }
+  const authHeader = req.header('authorization');
+  const querySecret = typeof req.query['secret'] === 'string' ? req.query['secret'] : '';
+  if (authHeader !== `Bearer ${cronSecret}` && querySecret !== cronSecret) {
+    res.status(401).json({ error: 'Unauthorized cron call.' });
+    return;
+  }
+
+  const results: Record<string, Awaited<ReturnType<typeof runDueFollowUpsForActiveClient>>> = {};
+  for (const cid of listAllClientIds()) {
+    results[cid] = await runWithClient(cid, () => runDueFollowUpsForActiveClient());
+  }
+  res.json({ ok: true, results });
+});
+
+// ---- GOOGLE CALENDAR (READ-ONLY + ALWAYS-ON SERVER AUTH) ----
 app.get('/api/calendar/list', requireAuth, async (req, res) => {
-  const token = req.header('x-google-access-token');
+  const token = req.header('x-google-access-token') || (await resolveServerCalendarAccessToken());
   if (!token) {
     res.status(401).json({
-      error: 'Google Calendar access token missing. Please reconnect with Google.',
+      error: 'Google Calendar access token missing. Reconnect with Google or add server credentials.',
     });
     return;
   }
@@ -817,7 +1269,7 @@ app.get('/api/calendar/list', requireAuth, async (req, res) => {
     saveStore();
     res.json({
       calendars,
-      calendarSettings: store.calendarSettings,
+      calendarSettings: getPublicCalendarSettings(),
       setupSteps: computeSetupSteps(),
     });
   } catch (err) {
@@ -828,12 +1280,14 @@ app.get('/api/calendar/list', requireAuth, async (req, res) => {
 });
 
 app.get('/api/calendar/events', requireAuth, async (req, res) => {
-  const token = req.header('x-google-access-token');
+  const token = req.header('x-google-access-token') || (await resolveServerCalendarAccessToken());
   const store = loadStore();
   const calendarId =
     String(req.query['calendarId'] ?? store.calendarSettings.selectedCalendarId ?? '').trim();
   if (!token) {
-    res.status(401).json({ error: 'Google Calendar access token missing. Sign in again.' });
+    res.status(401).json({
+      error: 'Google Calendar access token missing. Reconnect with Google or add server credentials.',
+    });
     return;
   }
   if (!calendarId) {
@@ -857,6 +1311,82 @@ app.get('/api/calendar/events', requireAuth, async (req, res) => {
   }
 });
 
+app.put('/api/calendar/server-credentials', requireAuth, requireAdmin, async (req, res) => {
+  const store = loadStore();
+  const body = req.body as {
+    serviceAccountJson?: string;
+    oauthClientId?: string;
+    oauthClientSecret?: string;
+    oauthRefreshToken?: string;
+  };
+  const serviceAccountJson = String(body.serviceAccountJson ?? '').trim();
+  const oauthClientId = String(body.oauthClientId ?? '').trim();
+  const oauthClientSecret = String(body.oauthClientSecret ?? '').trim();
+  const oauthRefreshToken = String(body.oauthRefreshToken ?? '').trim();
+
+  if (serviceAccountJson) {
+    try {
+      const parsed = JSON.parse(serviceAccountJson) as {
+        client_email?: string;
+        private_key?: string;
+      };
+      if (!parsed.client_email || !parsed.private_key) {
+        res.status(400).json({ error: 'Service account JSON must contain client_email and private_key.' });
+        return;
+      }
+    } catch {
+      res.status(400).json({ error: 'Invalid service account JSON format.' });
+      return;
+    }
+    store.calendarAuthEnc = {
+      serviceAccountJsonEnc: encryptSecret(serviceAccountJson),
+    };
+  } else if (oauthClientId && oauthClientSecret && oauthRefreshToken) {
+    store.calendarAuthEnc = {
+      oauthClientIdEnc: encryptSecret(oauthClientId),
+      oauthClientSecretEnc: encryptSecret(oauthClientSecret),
+      oauthRefreshTokenEnc: encryptSecret(oauthRefreshToken),
+    };
+  } else {
+    res.status(400).json({
+      error: 'Provide either a Google Service Account JSON or all three OAuth refresh token fields.',
+    });
+    return;
+  }
+
+  saveStore();
+  clearServerCalendarTokenCache(getCurrentClientId());
+
+  const minted = await resolveServerCalendarAccessToken();
+  if (!minted) {
+    res.status(400).json({
+      error: 'Credentials saved, but Google rejected token exchange. Double-check the key or refresh token.',
+      calendarSettings: getPublicCalendarSettings(),
+    });
+    return;
+  }
+
+  store.calendarSettings.verified = true;
+  store.calendarSettings.lastVerifiedAt = new Date().toISOString();
+  saveStore();
+  res.json({
+    verified: true,
+    calendarSettings: getPublicCalendarSettings(),
+    setupSteps: computeSetupSteps(),
+  });
+});
+
+app.delete('/api/calendar/server-credentials', requireAuth, requireAdmin, (_req, res) => {
+  const store = loadStore();
+  store.calendarAuthEnc = {};
+  saveStore();
+  clearServerCalendarTokenCache(getCurrentClientId());
+  res.json({
+    calendarSettings: getPublicCalendarSettings(),
+    setupSteps: computeSetupSteps(),
+  });
+});
+
 app.put('/api/calendar/settings', requireAuth, (req, res) => {
   const store = loadStore();
   const body = req.body as Partial<typeof store.calendarSettings>;
@@ -878,7 +1408,7 @@ app.put('/api/calendar/settings', requireAuth, (req, res) => {
       : store.calendarSettings.blackoutDates,
   };
   saveStore();
-  res.json({ calendarSettings: store.calendarSettings, setupSteps: computeSetupSteps() });
+  res.json({ calendarSettings: getPublicCalendarSettings(), setupSteps: computeSetupSteps() });
 });
 
 app.post('/api/calendar/check-availability', requireAuth, async (req, res) => {
@@ -895,6 +1425,8 @@ app.post('/api/calendar/check-availability', requireAuth, async (req, res) => {
       city,
       settings: store.calendarSettings,
       googleAccessToken: token,
+      brandName: store.businessProfile.bandName,
+      baseCity: store.businessProfile.baseCity,
     });
     res.json({ result });
   } catch (err) {
@@ -1019,7 +1551,8 @@ app.post('/api/sheets/create', requireAuth, async (req, res) => {
     res.status(401).json({ error: 'Google Sheets permission missing. Please sign in again.' });
     return;
   }
-  const title = String((req.body as { title?: string }).title ?? 'Sabali AI Sales Assistant CRM');
+  const defaultSheetTitle = `${loadStore().businessProfile.bandName || 'Client'} AI Sales Assistant CRM`;
+  const title = String((req.body as { title?: string }).title ?? defaultSheetTitle);
   try {
     const created = await createSabaliSpreadsheet(token, title);
     const store = loadStore();

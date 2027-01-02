@@ -1,0 +1,309 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Primitive helpers ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function emailKey(email) {
+      return email.lower().replace('[^a-z0-9]', '_');
+    }
+
+    function myEmailKey() {
+      return emailKey(request.auth.token.email);
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidClientId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 48 && id.matches('^[a-z0-9][a-z0-9\\-]{0,47}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isPlatformAdmin() {
+      return isVerifiedUser() && request.auth.token.email.lower() == 'deodikarnachiket@gmail.com';
+    }
+
+    function memberPath(clientId) {
+      return /databases/$(database)/documents/clients/$(clientId)/members/$(myEmailKey());
+    }
+
+    function isClientMember(clientId) {
+      return isPlatformAdmin() || (
+        isVerifiedUser()
+        && exists(memberPath(clientId))
+        && get(memberPath(clientId)).data.active == true
+      );
+    }
+
+    function isClientAdmin(clientId) {
+      return isPlatformAdmin() || (
+        isVerifiedUser()
+        && exists(memberPath(clientId))
+        && get(memberPath(clientId)).data.active == true
+        && get(memberPath(clientId)).data.role == 'admin'
+      );
+    }
+
+    // ---- Validation blueprints ----
+    function isValidClientWorkspace(data, clientId) {
+      return data.keys().hasAll(['id', 'name', 'ownerUid', 'isDefault', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'name', 'industry', 'baseCity', 'ownerUid', 'isDefault',
+          'leadCount', 'aiActive', 'whatsappVerified', 'createdAt', 'updatedAt'
+        ])
+        && data.id == clientId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && (!('industry' in data) || (data.industry is string && data.industry.size() <= 120))
+        && (!('baseCity' in data) || (data.baseCity is string && data.baseCity.size() <= 120))
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.isDefault is bool
+        && (!('leadCount' in data) || data.leadCount is number)
+        && (!('aiActive' in data) || data.aiActive is bool)
+        && (!('whatsappVerified' in data) || data.whatsappVerified is bool)
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidClientMember(data, clientId, memberKey) {
+      return data.keys().hasAll(['id', 'clientId', 'email', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'clientId', 'email', 'name', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.id == memberKey
+        && data.clientId == clientId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('name' in data) || (data.name is string && data.name.size() <= 120))
+        && data.role in ['admin', 'sales']
+        && data.active is bool
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidSectionState(data, sectionId) {
+      return data.keys().hasAll(['section', 'data', 'updatedAt', 'updatedByUid'])
+        && data.keys().hasOnly(['section', 'data', 'updatedAt', 'updatedByUid'])
+        && data.section == sectionId
+        && data.section in [
+          'businessProfile', 'packages', 'media', 'aiPersonality',
+          'calendarSettings', 'followUpConfig', 'whatsappPublic', 'sheetSync', 'alertSettings'
+        ]
+        && data.data is map
+        && data.updatedAt is string && data.updatedAt.size() <= 64
+        && data.updatedByUid == request.auth.uid;
+    }
+
+    function isValidLead(data, clientId, leadId) {
+      return data.keys().hasAll(['id', 'clientId', 'status', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'clientId', 'name', 'phone', 'eventType', 'eventDate', 'city', 'venue',
+          'audienceSize', 'duration', 'requiredBandConfig', 'budget', 'specialRequirements',
+          'requiredPackageId', 'status', 'assignedTo', 'internalNotes', 'language',
+          'aiPaused', 'optOut', 'escalationFlag', 'portfolioSentIds', 'followUpCount',
+          'nextFollowUpAt', 'lastCustomerMessageAt', 'lastConversationAt',
+          'lastMessagePreview', 'source', 'createdAt', 'updatedAt'
+        ])
+        && data.id == leadId
+        && data.clientId == clientId
+        && data.status in ['new', 'active', 'interested', 'qualified', 'negotiating', 'booked', 'lost']
+        && (!('name' in data) || (data.name is string && data.name.size() <= 160))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 120))
+        && (!('eventType' in data) || (data.eventType is string && data.eventType.size() <= 120))
+        && (!('internalNotes' in data) || (data.internalNotes is string && data.internalNotes.size() <= 4000))
+        && (!('portfolioSentIds' in data) || (data.portfolioSentIds is list && data.portfolioSentIds.size() <= 100))
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidMessage(data, clientId, messageId) {
+      return data.keys().hasAll(['id', 'clientId', 'leadId', 'direction', 'sender', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'clientId', 'waMessageId', 'leadId', 'phone', 'direction', 'sender', 'type',
+          'text', 'mediaUrl', 'transcript', 'sharedMediaIds', 'status', 'simulated',
+          'escalationReason', 'availabilitySnapshot', 'createdAt'
+        ])
+        && data.id == messageId
+        && data.clientId == clientId
+        && data.leadId is string && isValidId(data.leadId)
+        && data.direction in ['in', 'out']
+        && data.sender in ['customer', 'ai', 'human']
+        && (!('text' in data) || (data.text is string && data.text.size() <= 5000))
+        && (!('transcript' in data) || (data.transcript is string && data.transcript.size() <= 5000))
+        && (!('sharedMediaIds' in data) || (data.sharedMediaIds is list && data.sharedMediaIds.size() <= 20))
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidAlert(data, clientId, alertId) {
+      return data.keys().hasAll(['id', 'clientId', 'leadId', 'reason', 'resolved', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'clientId', 'leadId', 'leadName', 'phone', 'reason', 'summary',
+          'resolved', 'resolvedBy', 'resolvedAt', 'createdAt'
+        ])
+        && data.id == alertId
+        && data.clientId == clientId
+        && data.leadId is string && isValidId(data.leadId)
+        && (!('leadName' in data) || (data.leadName is string && data.leadName.size() <= 160))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 120
+        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 300))
+        && data.resolved is bool
+        && (!('resolvedBy' in data) || data.resolvedBy == null || (data.resolvedBy is string && data.resolvedBy.size() <= 160))
+        && (!('resolvedAt' in data) || data.resolvedAt == null || (data.resolvedAt is string && data.resolvedAt.size() <= 64))
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidUserWorkspaceIndex(data) {
+      return data.keys().hasAll(['email', 'clientIds', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'clientIds', 'updatedAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.clientIds is list && data.clientIds.size() <= 50
+        && (data.clientIds.size() == 0 || data.clientIds[0] is string)
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    // ---- Startup connectivity check doc ----
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    // ---- User workspace index (enables strict per-user client discovery without global list) ----
+    match /userWorkspaces/{emailKeyDoc} {
+      allow get: if isValidId(emailKeyDoc) && isVerifiedUser() && (emailKeyDoc == myEmailKey() || isPlatformAdmin());
+      allow list: if isPlatformAdmin();
+      allow create, update: if isValidId(emailKeyDoc) && isPlatformAdmin() && isValidUserWorkspaceIndex(incoming());
+      allow delete: if isValidId(emailKeyDoc) && isPlatformAdmin();
+    }
+
+    // ---- Isolated Client Workspaces ----
+    match /clients/{clientId} {
+      allow get: if isValidClientId(clientId) && isClientMember(clientId);
+      allow list: if isPlatformAdmin();
+      allow create: if isValidClientId(clientId)
+        && isPlatformAdmin()
+        && isValidClientWorkspace(incoming(), clientId)
+        && incoming().ownerUid == request.auth.uid;
+      allow update: if isValidClientId(clientId)
+        && isValidClientWorkspace(incoming(), clientId)
+        && isClientAdmin(clientId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().isDefault == existing().isDefault
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'industry', 'baseCity', 'leadCount', 'aiActive', 'whatsappVerified', 'updatedAt'
+        ]);
+      allow delete: if isValidClientId(clientId) && isPlatformAdmin() && existing().isDefault == false;
+
+      // Team members & RBAC
+      match /members/{memberKey} {
+        allow get: if isValidClientId(clientId) && isValidId(memberKey) && isClientMember(clientId);
+        allow list: if isValidClientId(clientId) && isClientMember(clientId);
+        allow create: if isValidClientId(clientId)
+          && isValidId(memberKey)
+          && isClientAdmin(clientId)
+          && isValidClientMember(incoming(), clientId, memberKey);
+        allow update: if isValidClientId(clientId)
+          && isValidId(memberKey)
+          && isClientAdmin(clientId)
+          && isValidClientMember(incoming(), clientId, memberKey)
+          && incoming().id == existing().id
+          && incoming().clientId == existing().clientId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'name', 'role', 'active', 'updatedAt']);
+        allow delete: if isValidClientId(clientId) && isValidId(memberKey) && isClientAdmin(clientId);
+      }
+
+      // Structured section config (native Maps/Lists, no JSON strings)
+      match /state/{sectionId} {
+        allow get: if isValidClientId(clientId) && isValidId(sectionId) && isClientMember(clientId);
+        allow list: if isValidClientId(clientId) && isClientMember(clientId);
+        allow create, update: if isValidClientId(clientId)
+          && isValidId(sectionId)
+          && isClientMember(clientId)
+          && isValidSectionState(incoming(), sectionId)
+          && (
+            isClientAdmin(clientId) ||
+            sectionId in ['sheetSync']
+          );
+        allow delete: if isValidClientId(clientId) && isValidId(sectionId) && isPlatformAdmin();
+      }
+
+      // Leads subcollection
+      match /leads/{leadId} {
+        allow get: if isValidClientId(clientId) && isValidId(leadId) && isClientMember(clientId);
+        allow list: if isValidClientId(clientId) && isClientMember(clientId);
+        allow create: if isValidClientId(clientId)
+          && isValidId(leadId)
+          && isClientMember(clientId)
+          && isValidLead(incoming(), clientId, leadId);
+        allow update: if isValidClientId(clientId)
+          && isValidId(leadId)
+          && isClientMember(clientId)
+          && isValidLead(incoming(), clientId, leadId)
+          && incoming().id == existing().id
+          && incoming().clientId == existing().clientId;
+        allow delete: if isValidClientId(clientId) && isValidId(leadId) && isClientAdmin(clientId);
+      }
+
+      // Messages subcollection
+      match /messages/{messageId} {
+        allow get: if isValidClientId(clientId) && isValidId(messageId) && isClientMember(clientId);
+        allow list: if isValidClientId(clientId) && isClientMember(clientId);
+        allow create: if isValidClientId(clientId)
+          && isValidId(messageId)
+          && isClientMember(clientId)
+          && isValidMessage(incoming(), clientId, messageId);
+        allow update: if isValidClientId(clientId)
+          && isValidId(messageId)
+          && isClientMember(clientId)
+          && isValidMessage(incoming(), clientId, messageId)
+          && incoming().id == existing().id
+          && incoming().clientId == existing().clientId
+          && incoming().leadId == existing().leadId
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isValidClientId(clientId) && isValidId(messageId) && isClientAdmin(clientId);
+      }
+
+      // Lead Alerts subcollection
+      match /alerts/{alertId} {
+        allow get: if isValidClientId(clientId) && isValidId(alertId) && isClientMember(clientId);
+        allow list: if isValidClientId(clientId) && isClientMember(clientId);
+        allow create: if isValidClientId(clientId)
+          && isValidId(alertId)
+          && isClientMember(clientId)
+          && isValidAlert(incoming(), clientId, alertId);
+        allow update: if isValidClientId(clientId)
+          && isValidId(alertId)
+          && isClientMember(clientId)
+          && isValidAlert(incoming(), clientId, alertId)
+          && incoming().id == existing().id
+          && incoming().clientId == existing().clientId
+          && incoming().leadId == existing().leadId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['resolved', 'resolvedBy', 'resolvedAt']);
+        allow delete: if isValidClientId(clientId) && isValidId(alertId) && isClientAdmin(clientId);
+      }
+    }
+  }
+}
