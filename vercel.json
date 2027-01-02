@@ -1,7 +1,7 @@
 {
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api" },
-    { "source": "/((?!assets/|src/assets/|favicon.ico).*)", "destination": "/index.html" }
+    { "source": "/((?!assets/|src/assets/|favicon\\.ico|favicon\\.svg|apple-touch-icon\\.png).*)", "destination": "/index.html" }
   ],
   "schedules": {
     "follow-ups": {
