@@ -1231,8 +1231,8 @@ app.post('/api/follow-ups/run', requireAuth, requireAdmin, async (_req, res) => 
   res.json({ ...result, stats: computeDashboardStats() });
 });
 
-// Vercel Cron endpoint — loops through all client workspaces
-app.get('/api/cron/follow-ups', async (req, res) => {
+// Vercel Schedules endpoint — loops through all client workspaces
+const handleScheduledFollowUps: express.RequestHandler = async (req, res) => {
   const cronSecret = process.env['CRON_SECRET']?.trim();
   if (!cronSecret) {
     res.status(503).json({ error: 'CRON_SECRET is not configured on the server.' });
@@ -1250,7 +1250,9 @@ app.get('/api/cron/follow-ups', async (req, res) => {
     results[cid] = await runWithClient(cid, () => runDueFollowUpsForActiveClient());
   }
   res.json({ ok: true, results });
-});
+};
+app.get('/api/cron/follow-ups', handleScheduledFollowUps);
+app.post('/api/cron/follow-ups', handleScheduledFollowUps);
 
 // ---- GOOGLE CALENDAR (READ-ONLY + ALWAYS-ON SERVER AUTH) ----
 app.get('/api/calendar/list', requireAuth, async (req, res) => {

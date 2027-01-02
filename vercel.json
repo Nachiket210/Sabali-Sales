@@ -3,10 +3,12 @@
     { "source": "/api/(.*)", "destination": "/api" },
     { "source": "/((?!assets/|src/assets/|favicon.ico).*)", "destination": "/index.html" }
   ],
-  "crons": [
-    {
+  "schedules": {
+    "follow-ups": {
       "path": "/api/cron/follow-ups",
-      "schedule": "*/30 * * * *"
+      "schedule": "*/30 * * * *",
+      "timezone": "UTC",
+      "requestMethod": "GET"
     }
-  ]
+  }
 }
