@@ -58,7 +58,11 @@ export async function resolveServerCalendarAccessToken(): Promise<string | undef
         }),
         signal: AbortSignal.timeout(8000),
       });
-      if (!res.ok) return undefined;
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        console.error('Google Service Account token exchange failed:', res.status, body.slice(0, 200));
+        return undefined;
+      }
       const data = (await res.json()) as { access_token?: string; expires_in?: number };
       if (!data.access_token) return undefined;
       tokenCache.set(clientId, {
@@ -66,7 +70,8 @@ export async function resolveServerCalendarAccessToken(): Promise<string | undef
         expiresAt: Date.now() + (data.expires_in ?? 3000) * 1000,
       });
       return data.access_token;
-    } catch {
+    } catch (err) {
+      console.error('Google Service Account token error:', err instanceof Error ? err.message : err);
       return undefined;
     }
   }
@@ -85,7 +90,11 @@ export async function resolveServerCalendarAccessToken(): Promise<string | undef
         }),
         signal: AbortSignal.timeout(8000),
       });
-      if (!res.ok) return undefined;
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        console.error('Google OAuth refresh token exchange failed:', res.status, body.slice(0, 200));
+        return undefined;
+      }
       const data = (await res.json()) as { access_token?: string; expires_in?: number };
       if (!data.access_token) return undefined;
       tokenCache.set(clientId, {
@@ -93,7 +102,8 @@ export async function resolveServerCalendarAccessToken(): Promise<string | undef
         expiresAt: Date.now() + (data.expires_in ?? 3000) * 1000,
       });
       return data.access_token;
-    } catch {
+    } catch (err) {
+      console.error('Google OAuth refresh token error:', err instanceof Error ? err.message : err);
       return undefined;
     }
   }
@@ -244,12 +254,23 @@ export async function checkDateAvailability(params: {
 
   // 2. Real Google Calendar read-only verification (browser token or always-on server credentials)
   const effectiveToken = googleAccessToken || (await resolveServerCalendarAccessToken());
-  if (!effectiveToken || !settings.selectedCalendarId) {
+  if (!settings.selectedCalendarId) {
     return {
       date,
       city,
       status: 'calendar_not_connected',
-      message: `Live Google Calendar access is not active right now, so availability for this date must be confirmed by the ${label} team.`,
+      message: `No booking calendar is selected yet for ${label}. Open Google Calendar settings, load your calendars, and select one.`,
+      conflictingEvents: [],
+      availableSlots: [],
+      source: 'unverified',
+    };
+  }
+  if (!effectiveToken) {
+    return {
+      date,
+      city,
+      status: 'calendar_not_connected',
+      message: `Live Google Calendar access is not active right now (session token expired and no 24/7 server credentials saved), so availability for this date must be confirmed by the ${label} team.`,
       conflictingEvents: [],
       availableSlots: [],
       source: 'unverified',

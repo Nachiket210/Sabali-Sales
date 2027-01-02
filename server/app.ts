@@ -1268,6 +1268,11 @@ app.get('/api/calendar/list', requireAuth, async (req, res) => {
     const store = loadStore();
     store.calendarSettings.verified = true;
     store.calendarSettings.lastVerifiedAt = new Date().toISOString();
+    if (!store.calendarSettings.selectedCalendarId && calendars.length > 0) {
+      const preferred = calendars.find((c) => c.primary) ?? calendars[0];
+      store.calendarSettings.selectedCalendarId = preferred.id;
+      store.calendarSettings.selectedCalendarName = preferred.summary || preferred.id;
+    }
     saveStore();
     res.json({
       calendars,

@@ -369,8 +369,16 @@ export default function App() {
   const handleReconnectGoogle = async () => {
     try {
       const result = await googleSignIn();
-      setHasGoogleToken(Boolean(result.googleAccessToken));
-      notify('Google Sheets & Calendar access refreshed for this session.', 'success');
+      const gotToken = Boolean(result.googleAccessToken);
+      setHasGoogleToken(gotToken);
+      if (gotToken) {
+        notify('Google Sheets & Calendar access refreshed for this session.', 'success');
+      } else {
+        notify(
+          'Google signed you in, but did not return a Workspace access token. Try "Redirect instead" or add 24/7 server credentials.',
+          'error',
+        );
+      }
     } catch (err) {
       notify(formatAuthError(err), 'error');
     }
@@ -864,6 +872,7 @@ export default function App() {
                   isAdmin={data.currentUser.role === 'admin'}
                   hasGoogleToken={hasGoogleToken}
                   onReconnectGoogle={handleReconnectGoogle}
+                  onReconnectGoogleRedirect={handleSignInRedirect}
                   onUpdated={(calendarSettings, setupSteps) => {
                     setData((prev) => (prev ? { ...prev, calendarSettings, setupSteps } : prev));
                     void persistClientSection(data.client.id, 'calendarSettings', calendarSettings).catch(() => {});

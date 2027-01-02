@@ -681,10 +681,17 @@ export function listAllClientIds(): string[] {
 
 export function getPublicCalendarSettings(): CalendarSettings {
   const store = loadStore();
+  const isDefault = getCurrentClientId() === DEFAULT_CLIENT_ID;
   const auth = store.calendarAuthEnc ?? {};
-  const hasServiceAccount = Boolean(auth.serviceAccountJsonEnc);
+  const envSa = isDefault ? (process.env['GOOGLE_SERVICE_ACCOUNT_JSON'] ?? '').trim() : '';
+  const envRt = isDefault ? (process.env['GOOGLE_OAUTH_REFRESH_TOKEN'] ?? '').trim() : '';
+  const envCid = isDefault ? (process.env['GOOGLE_OAUTH_CLIENT_ID'] ?? '').trim() : '';
+  const envCs = isDefault ? (process.env['GOOGLE_OAUTH_CLIENT_SECRET'] ?? '').trim() : '';
+
+  const hasServiceAccount = Boolean(auth.serviceAccountJsonEnc || envSa);
   const hasRefreshToken = Boolean(
-    auth.oauthRefreshTokenEnc && auth.oauthClientIdEnc && auth.oauthClientSecretEnc,
+    (auth.oauthRefreshTokenEnc && auth.oauthClientIdEnc && auth.oauthClientSecretEnc) ||
+      (envRt && envCid && envCs),
   );
   return {
     ...store.calendarSettings,
@@ -703,18 +710,24 @@ export function getDecryptedCalendarAuth(): {
   oauthClientId: string;
   oauthClientSecret: string;
 } {
+  const isDefault = getCurrentClientId() === DEFAULT_CLIENT_ID;
   const auth = loadStore().calendarAuthEnc ?? {};
+  const envSa = isDefault ? (process.env['GOOGLE_SERVICE_ACCOUNT_JSON'] ?? '').trim() : '';
+  const envRt = isDefault ? (process.env['GOOGLE_OAUTH_REFRESH_TOKEN'] ?? '').trim() : '';
+  const envCid = isDefault ? (process.env['GOOGLE_OAUTH_CLIENT_ID'] ?? '').trim() : '';
+  const envCs = isDefault ? (process.env['GOOGLE_OAUTH_CLIENT_SECRET'] ?? '').trim() : '';
+
   return {
     serviceAccountJson: auth.serviceAccountJsonEnc
       ? decryptSecret(auth.serviceAccountJsonEnc)
-      : '',
+      : envSa,
     oauthRefreshToken: auth.oauthRefreshTokenEnc
       ? decryptSecret(auth.oauthRefreshTokenEnc)
-      : '',
-    oauthClientId: auth.oauthClientIdEnc ? decryptSecret(auth.oauthClientIdEnc) : '',
+      : envRt,
+    oauthClientId: auth.oauthClientIdEnc ? decryptSecret(auth.oauthClientIdEnc) : envCid,
     oauthClientSecret: auth.oauthClientSecretEnc
       ? decryptSecret(auth.oauthClientSecretEnc)
-      : '',
+      : envCs,
   };
 }
 
